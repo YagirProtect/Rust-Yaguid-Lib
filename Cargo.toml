@@ -1,0 +1,11 @@
+[package]
+name = "yaguid"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = []
+uuid = ["dep:uuid"]
+
+[dependencies]
+uuid = { version = "1", optional = true, features = ["v4"] }
