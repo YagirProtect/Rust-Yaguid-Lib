@@ -123,3 +123,51 @@ fn concurrent_requests_produce_unique_ids() {
     assert_eq!(users, (1..=4096).collect::<Vec<u32>>());
     assert_eq!(entities, (1..=4096).collect::<Vec<u64>>());
 }
+
+#[test]
+fn typed_ids_can_be_shared_and_returned_across_threads() {
+    uid!(UserId: u32, EntityId: u64);
+
+    let original_user = UserId::get_id();
+    let original_entity = EntityId::get_id();
+    let barrier = std::sync::Barrier::new(8);
+
+    let (mut users, mut entities) = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                // Shared references require Sync; returning typed IDs requires Send.
+                let user = &original_user;
+                let entity = &original_entity;
+                let barrier = &barrier;
+
+                scope.spawn(move || {
+                    barrier.wait();
+                    assert_eq!(user.get(), 1);
+                    assert_eq!(entity.get(), 1);
+
+                    (UserId::get_id(), EntityId::try_get_id().unwrap())
+                })
+            })
+            .collect();
+
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .unzip::<_, _, Vec<_>, Vec<_>>()
+    });
+
+    users.sort_unstable();
+    entities.sort_unstable();
+    assert_eq!(
+        users.into_iter().map(UserId::get).collect::<Vec<_>>(),
+        (2..=9).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        entities.into_iter().map(EntityId::get).collect::<Vec<_>>(),
+        (2..=9).collect::<Vec<_>>()
+    );
+    assert_eq!(original_user.get(), 1);
+    assert_eq!(original_entity.get(), 1);
+    assert_eq!(UserId::get_id().get(), 10);
+    assert_eq!(EntityId::get_id().get(), 10);
+}
