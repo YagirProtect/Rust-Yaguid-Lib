@@ -1,4 +1,23 @@
+//! Numeric ID generation, formatting, visibility, and threading scenarios.
+
 use yaguid::uid;
+
+#[test]
+fn display_formats_stored_numbers_without_allocating_ids() {
+    uid!(UserId: u32 = 42, EntityId: u64 = u64::MAX);
+
+    let user = UserId::get_id();
+    let entity = EntityId::get_id();
+
+    assert_eq!(user.to_string(), "42");
+    assert_eq!(format!("User: {user}"), "User: 42");
+    assert_eq!(format!("{user:06}"), "000042");
+    assert_eq!(format!("{user:>5}"), "   42");
+    assert_eq!(entity.to_string(), "18446744073709551615");
+    assert_eq!(user.get(), 42);
+    assert_eq!(UserId::get_id().get(), 43);
+    assert_eq!(EntityId::try_get_id(), None);
+}
 
 mod visibility {
     yaguid::uid!(pub PublicId: u32, pub(crate) CrateId: u64, PrivateId: u32);

@@ -4,13 +4,33 @@
 #[cfg(feature = "uuid")]
 pub use uuid::Uuid;
 
+/// An error from setting the initial value of a numeric ID counter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetStartError {
+    /// Zero is reserved for the exhausted state.
+    ZeroStart,
+    /// The counter was already configured or used to request an ID.
+    AlreadyInitialized,
+}
+
+impl ::std::fmt::Display for SetStartError {
+    fn fmt(&self, formatter: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        formatter.write_str(match self {
+            Self::ZeroStart => "ID counter start must be greater than zero",
+            Self::AlreadyInitialized => "ID counter is already initialized",
+        })
+    }
+}
+
+impl ::std::error::Error for SetStartError {}
+
 /// Declares ID types backed by atomic counters or UUID v4.
 ///
 /// Each declaration selects `u32`, `u64`, or (with the `uuid` feature) `Uuid`
 /// as its underlying type. No dependencies are enabled by default.
 /// Types are private by default. Add `pub`, `pub(crate)`, `pub(super)`, or
 /// `pub(in path)` to select their visibility, just as with a normal struct.
-/// Counters start at `1` and are shared by all threads in the current process.
+/// Counters start at `1` by default and are shared by all threads in the process.
 /// Different ID types may contain the same number, but cannot be used
 /// interchangeably. The maximum value is issued once; exhausted counters
 /// permanently stop issuing IDs. `get_id()` panics on exhaustion, while
@@ -23,6 +43,7 @@ pub use uuid::Uuid;
 ///
 /// let user = UserId::get_id();
 /// assert_eq!(user.get(), 1);
+/// assert_eq!(user.to_string(), "1");
 /// assert_eq!(UserId::get_id().get(), 2);
 /// assert_eq!(MeshId::get_id().get(), 1);
 ///
@@ -31,6 +52,41 @@ pub use uuid::Uuid;
 ///
 /// let next_user = UserId::try_get_id().unwrap();
 /// assert_eq!(next_user.get(), 3);
+/// ```
+///
+/// A nonzero constant expression can select the default start. `set_start()`
+/// can override it once, before the first ID request, using a runtime value:
+///
+/// ```
+/// use yaguid::{uid, SetStartError};
+///
+/// const LAST_RESERVED_ID: u32 = 999;
+/// uid!(UserId: u32 = LAST_RESERVED_ID + 1, EntityId: u64);
+///
+/// assert_eq!(UserId::get_id().get(), 1000);
+/// let last_saved_id = 5000_u64;
+/// EntityId::set_start(last_saved_id + 1).unwrap();
+/// assert_eq!(EntityId::get_id().get(), 5001);
+/// assert_eq!(EntityId::set_start(1), Err(SetStartError::AlreadyInitialized));
+/// ```
+///
+/// Zero cannot be used as a default start:
+///
+/// ```compile_fail
+/// yaguid::uid!(UserId: u32 = 0);
+/// ```
+///
+/// Runtime values belong in `set_start()`, not the declaration:
+///
+/// ```compile_fail
+/// let start = 1000;
+/// yaguid::uid!(UserId: u32 = start);
+/// ```
+///
+/// UUID types do not accept a start value:
+///
+/// ```compile_fail
+/// yaguid::uid!(SessionId: Uuid = 1000);
 /// ```
 ///
 /// Mixing ID types is a compile error:
@@ -95,6 +151,7 @@ pub use uuid::Uuid;
 /// let raw: Uuid = session.get();
 /// assert_eq!(raw.get_version_num(), 4);
 /// println!("{}", raw);
+/// println!("Session: {session}");
 /// assert_eq!(UserId::get_id().get(), 1);
 /// # }
 /// ```
@@ -126,24 +183,36 @@ yaguid::uid!(SessionId: Uuid);
 )]
 #[macro_export]
 macro_rules! uid {
-    ($($visibility:vis $name:ident: $value:ident),+ $(,)?) => {
-        $($crate::uid!(@declare $visibility $name: $value);)+
+    ($($visibility:vis $name:ident: $value:ident $(= $start:expr)?),+ $(,)?) => {
+        $($crate::uid!(@declare $visibility $name: $value $(= $start)?);)+
     };
-    (@declare $visibility:vis $name:ident: u32) => {
-        $crate::uid!(@impl $visibility $name, ::core::primitive::u32, ::std::sync::atomic::AtomicU32);
+    (@declare $visibility:vis $name:ident: u32 $(= $start:expr)?) => {
+        $crate::uid!(@impl $visibility $name, ::core::primitive::u32, ::std::sync::atomic::AtomicU32 $(, $start)?);
     };
-    (@declare $visibility:vis $name:ident: u64) => {
-        $crate::uid!(@impl $visibility $name, ::core::primitive::u64, ::std::sync::atomic::AtomicU64);
+    (@declare $visibility:vis $name:ident: u64 $(= $start:expr)?) => {
+        $crate::uid!(@impl $visibility $name, ::core::primitive::u64, ::std::sync::atomic::AtomicU64 $(, $start)?);
     };
     (@declare $visibility:vis $name:ident: Uuid) => {
         $crate::__uid_uuid!($visibility $name);
     };
+    (@declare $visibility:vis $name:ident: Uuid = $start:expr) => {
+        compile_error!("UUID IDs do not support a start value");
+    };
     (@impl $visibility:vis $name:ident, $value:ty, $atomic:ty) => {
+        $crate::uid!(@impl $visibility $name, $value, $atomic, 1);
+    };
+    (@impl $visibility:vis $name:ident, $value:ty, $atomic:ty, $start:expr) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         $visibility struct $name($value);
 
+        impl ::core::fmt::Display for $name {
+            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                <$value as ::core::fmt::Display>::fmt(&self.0, formatter)
+            }
+        }
+
         impl $name {
-            /// Returns the next typed ID, starting at `1`.
+            /// Returns the next typed ID, using the configured start.
             ///
             /// # Panics
             ///
@@ -157,9 +226,12 @@ macro_rules! uid {
             ///
             /// Once exhausted, the counter permanently stops issuing IDs.
             pub fn try_get_id() -> ::core::option::Option<Self> {
-                static NEXT: $atomic = <$atomic>::new(1);
+                const START: $value = $start;
+                const { assert!(START != 0, "ID counter start must be greater than zero") };
 
-                NEXT.try_update(
+                let next = Self::counter().get_or_init(|| <$atomic>::new(START));
+
+                next.try_update(
                     ::std::sync::atomic::Ordering::Relaxed,
                     ::std::sync::atomic::Ordering::Relaxed,
                     |next| {
@@ -175,9 +247,31 @@ macro_rules! uid {
                 .map(Self)
             }
 
+            /// Sets the first ID to issue. Does not allocate an ID.
+            ///
+            /// # Errors
+            ///
+            /// Returns `ZeroStart` for zero. Returns `AlreadyInitialized` if a
+            /// valid start was already set or either generation method was used.
+            /// Concurrent initialization is serialized: the first initializer wins.
+            pub fn set_start(start: $value) -> ::core::result::Result<(), $crate::SetStartError> {
+                if start == 0 {
+                    return ::core::result::Result::Err($crate::SetStartError::ZeroStart);
+                }
+
+                Self::counter()
+                    .set(<$atomic>::new(start))
+                    .map_err(|_| $crate::SetStartError::AlreadyInitialized)
+            }
+
             /// Returns the underlying number without advancing the counter.
             pub const fn get(self) -> $value {
                 self.0
+            }
+
+            fn counter() -> &'static ::std::sync::OnceLock<$atomic> {
+                static COUNTER: ::std::sync::OnceLock<$atomic> = ::std::sync::OnceLock::new();
+                &COUNTER
             }
         }
     };
@@ -191,6 +285,12 @@ macro_rules! __uid_uuid {
     ($visibility:vis $name:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         $visibility struct $name($crate::Uuid);
+
+        impl ::core::fmt::Display for $name {
+            fn fmt(&self, formatter: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                <$crate::Uuid as ::core::fmt::Display>::fmt(&self.0, formatter)
+            }
+        }
 
         impl $name {
             /// Generates a new typed UUID v4.
@@ -241,6 +341,10 @@ mod tests {
         );
         assert_eq!(SmallId::try_get_id(), None);
         assert!(std::panic::catch_unwind(SmallId::get_id).is_err());
+        assert_eq!(
+            SmallId::set_start(1),
+            Err(crate::SetStartError::AlreadyInitialized)
+        );
     }
 
     #[test]
@@ -271,5 +375,9 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, (248..=u8::MAX).collect::<Vec<_>>());
         assert_eq!(SmallId::try_get_id(), None);
+        assert_eq!(
+            SmallId::set_start(1),
+            Err(crate::SetStartError::AlreadyInitialized)
+        );
     }
 }

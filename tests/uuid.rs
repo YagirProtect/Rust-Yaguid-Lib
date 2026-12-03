@@ -1,9 +1,26 @@
+//! Optional UUID generation, formatting, copying, and threading scenarios.
+
 #![cfg(feature = "uuid")]
 
 use yaguid::{Uuid, uid};
 
 mod ids {
     yaguid::uid!(pub SessionId: Uuid, pub(crate) AssetId: Uuid);
+}
+
+#[test]
+fn display_formats_the_stored_uuid() {
+    uid!(SessionId: Uuid);
+
+    let session = SessionId::get_id();
+    let raw = session.get();
+    let text = session.to_string();
+
+    assert_eq!(text, raw.to_string());
+    assert_eq!(text.len(), 36);
+    assert_eq!(Uuid::try_parse(&text).unwrap(), raw);
+    assert_eq!(format!("Session: {session}"), format!("Session: {raw}"));
+    assert_eq!(session.get(), raw);
 }
 
 #[test]
