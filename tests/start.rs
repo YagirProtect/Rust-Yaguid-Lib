@@ -7,11 +7,11 @@ fn declarations_accept_constant_expressions_and_default_starts() {
     const LAST_RESERVED_ID: u32 = 999;
     uid!(pub UserId: u32 = LAST_RESERVED_ID + 1, EntityId: u64 = 1_u64 << 40, MeshId: u32,);
 
-    assert_eq!(UserId::get_id().get(), 1000);
-    assert_eq!(UserId::try_get_id().unwrap().get(), 1001);
-    assert_eq!(EntityId::get_id().get(), 1_u64 << 40);
-    assert_eq!(EntityId::get_id().get(), (1_u64 << 40) + 1);
-    assert_eq!(MeshId::get_id().get(), 1);
+    assert_eq!(UserId::get_id(), 1000);
+    assert_eq!(UserId::try_get_id().unwrap(), 1001);
+    assert_eq!(EntityId::get_id(), 1_u64 << 40);
+    assert_eq!(EntityId::get_id(), (1_u64 << 40) + 1);
+    assert_eq!(MeshId::get_id(), 1);
 }
 
 #[test]
@@ -26,9 +26,9 @@ fn runtime_start_overrides_the_default_once_without_allocating() {
         EntityId::set_start(1),
         Err(SetStartError::AlreadyInitialized)
     );
-    assert_eq!(UserId::get_id().get(), 5001);
-    assert_eq!(UserId::try_get_id().unwrap().get(), 5002);
-    assert_eq!(EntityId::get_id().get(), 1_u64 << 40);
+    assert_eq!(UserId::get_id(), 5001);
+    assert_eq!(UserId::try_get_id().unwrap(), 5002);
+    assert_eq!(EntityId::get_id(), 1_u64 << 40);
 }
 
 #[test]
@@ -38,16 +38,16 @@ fn zero_is_rejected_without_initializing_the_counter() {
     assert_eq!(UserId::set_start(0), Err(SetStartError::ZeroStart));
     assert_eq!(EntityId::set_start(0), Err(SetStartError::ZeroStart));
     assert_eq!(UserId::set_start(500), Ok(()));
-    assert_eq!(UserId::get_id().get(), 500);
-    assert_eq!(EntityId::get_id().get(), 1000);
+    assert_eq!(UserId::get_id(), 500);
+    assert_eq!(EntityId::get_id(), 1000);
 }
 
 #[test]
 fn either_generation_method_prevents_late_configuration() {
     uid!(UserId: u32, EntityId: u64 = 1000);
 
-    assert_eq!(UserId::get_id().get(), 1);
-    assert_eq!(EntityId::try_get_id().unwrap().get(), 1000);
+    assert_eq!(UserId::get_id(), 1);
+    assert_eq!(EntityId::try_get_id().unwrap(), 1000);
     assert_eq!(
         UserId::set_start(500),
         Err(SetStartError::AlreadyInitialized)
@@ -56,8 +56,8 @@ fn either_generation_method_prevents_late_configuration() {
         EntityId::set_start(500),
         Err(SetStartError::AlreadyInitialized)
     );
-    assert_eq!(UserId::get_id().get(), 2);
-    assert_eq!(EntityId::get_id().get(), 1001);
+    assert_eq!(UserId::get_id(), 2);
+    assert_eq!(EntityId::get_id(), 1001);
 }
 
 #[test]
@@ -65,8 +65,8 @@ fn maximum_starts_issue_one_id_and_cannot_be_reinitialized() {
     uid!(UserId: u32 = u32::MAX, EntityId: u64);
 
     EntityId::set_start(u64::MAX).unwrap();
-    assert_eq!(UserId::get_id().get(), u32::MAX);
-    assert_eq!(EntityId::try_get_id().unwrap().get(), u64::MAX);
+    assert_eq!(UserId::get_id(), u32::MAX);
+    assert_eq!(EntityId::try_get_id().unwrap(), u64::MAX);
     assert_eq!(UserId::try_get_id(), None);
     assert_eq!(EntityId::try_get_id(), None);
     assert_eq!(UserId::set_start(1), Err(SetStartError::AlreadyInitialized));
@@ -110,8 +110,8 @@ fn only_one_concurrent_setter_succeeds() {
         assert!(result.is_ok() || *result == Err(SetStartError::AlreadyInitialized));
     }
     let start = winners[0].0;
-    assert_eq!(UserId::get_id().get(), start);
-    assert_eq!(UserId::get_id().get(), start + 1);
+    assert_eq!(UserId::get_id(), start);
+    assert_eq!(UserId::get_id(), start + 1);
 }
 
 #[test]
@@ -130,9 +130,9 @@ fn initialization_racing_with_generation_keeps_one_sequence() {
                 scope.spawn(move || {
                     barrier.wait();
                     if index % 2 == 0 {
-                        UserId::get_id().get()
+                        UserId::get_id()
                     } else {
-                        UserId::try_get_id().unwrap().get()
+                        UserId::try_get_id().unwrap()
                     }
                 })
             })
@@ -154,7 +154,7 @@ fn initialization_racing_with_generation_keeps_one_sequence() {
     };
     ids.sort_unstable();
     assert_eq!(ids, (first..first + 15).collect::<Vec<_>>());
-    assert_eq!(UserId::get_id().get(), first + 15);
+    assert_eq!(UserId::get_id(), first + 15);
 }
 
 #[cfg(feature = "uuid")]
@@ -163,7 +163,7 @@ fn uuid_declarations_can_be_mixed_with_custom_numeric_starts() {
     uid!(SessionId: Uuid, UserId: u32 = 1000, EntityId: u64 = 5000);
 
     EntityId::set_start(9000).unwrap();
-    assert_eq!(SessionId::get_id().get().get_version_num(), 4);
-    assert_eq!(UserId::get_id().get(), 1000);
-    assert_eq!(EntityId::get_id().get(), 9000);
+    assert_eq!(SessionId::get_id().get_version_num(), 4);
+    assert_eq!(UserId::get_id(), 1000);
+    assert_eq!(EntityId::get_id(), 9000);
 }

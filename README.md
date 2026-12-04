@@ -2,8 +2,8 @@
 
 [![Rust CI](https://github.com/YagirProtect/Rust-Yaguid-Lib/actions/workflows/rust.yml/badge.svg)](https://github.com/YagirProtect/Rust-Yaguid-Lib/actions/workflows/rust.yml)
 
-Typed Rust IDs with **independent atomic counters, configurable starting values,
-optional UUID v4 generation, and per-type visibility**. Declare your ID types
+Rust ID generators with **independent atomic counters, configurable starting values,
+optional UUID v4 generation, and per-generator visibility**. Declare your generators
 with `uid!`, then call `UserId::get_id()`. No generator instance is required.
 No external dependencies are enabled by default.
 
@@ -11,11 +11,11 @@ No external dependencies are enabled by default.
 
 ## Usage
 
-After the first release is published on crates.io, add this to your `Cargo.toml`:
+After version 0.2.0 is published on crates.io, add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-yaguid = "0.1.0"
+yaguid = "0.2.0"
 ```
 
 Requires Rust 1.95 or later. Licensed under MIT. Then use it in your Rust code:
@@ -42,8 +42,8 @@ fn main() {
 }
 ```
 
-Each declared type has its own counter starting at `1` by default. `get_id()` returns a
-typed value; `.get()` extracts its stored number without advancing the counter.
+Each declared generator has its own counter starting at `1` by default.
+`get_id()` returns the selected `u32`, `u64`, or UUID directly.
 
 ## Documentation
 
@@ -58,7 +58,7 @@ For UUID support, enable the optional feature:
 
 ```toml
 [dependencies]
-yaguid = { version = "0.1.0", features = ["uuid"] }
+yaguid = { version = "0.2.0", features = ["uuid"] }
 ```
 
 | You need… | Read |
@@ -73,39 +73,47 @@ yaguid = { version = "0.1.0", features = ["uuid"] }
 
 ## API map
 
-| Declaration | Stored value | Generation |
+| Declaration | Return type | Generation |
 |---|---|---|
 | `UserId: u32` | `u32` | Independent atomic counter |
 | `EntityId: u64` | `u64` | Independent atomic counter |
 | `SessionId: Uuid` | `yaguid::Uuid` | Random UUID v4; requires `uuid` |
 
-| Method | Numeric ID types | UUID ID types |
+| Method | Numeric generators | UUID generators |
 |---|---|---|
-| `Type::get_id()` | `Self`; panics on exhaustion | `Self`; generates UUID v4 |
-| `Type::try_get_id()` | `Option<Self>`; `None` on exhaustion | Not available |
+| `Type::get_id()` | `u32` or `u64`; panics on exhaustion | `yaguid::Uuid`; generates UUID v4 |
+| `Type::try_get_id()` | `Option<u32>` or `Option<u64>`; `None` on exhaustion | Not available |
 | `Type::set_start(start)` | `Result<(), SetStartError>`; configures the first ID once | Not available |
-| `id.get()` | Stored `u32` or `u64` | Stored `yaguid::Uuid` |
 
-All generated types implement `Copy`, `Clone`, `Debug`, `Display`, `PartialEq`, `Eq`,
-`PartialOrd`, `Ord`, and `Hash`. Pass IDs by value or use them as keys in
-`HashMap` and `BTreeMap`.
+The declared names are namespaces for generation methods. Returned numbers
+and UUIDs use their standard `Copy`, `Display`, comparison, and hashing behavior.
+They work directly with existing fields and functions:
 
-Use `println!("{id}")` or `id.to_string()` to format the stored value directly.
-Numeric IDs display as decimal numbers; UUID IDs use the standard hyphenated
-UUID format. Formatting does not generate a new ID or advance a counter.
-
-Distinct ID types cannot be used interchangeably, even when they have the same
-storage type. This example does not compile:
-
-```compile_fail
+```rust
 use yaguid::uid;
 
-uid!(UserId: u32, MeshId: u32);
+uid!(UserId: u32, MeshId: u32, DocUid: u64);
 
-fn find_user(id: UserId) {}
+struct Document {
+    id: u64,
+}
 
-find_user(MeshId::get_id());
+let document = Document { id: DocUid::get_id() };
+let user: u32 = UserId::get_id();
+let mesh: u32 = MeshId::get_id();
+
+assert_eq!(document.id, 1);
+assert_eq!(user, mesh); // Independent generators can return the same number.
+println!("Document: {}", document.id);
 ```
+
+### Migrating from 0.1
+
+Replace `DocUid::get_id().get()` with `DocUid::get_id()` and
+`DocUid::try_get_id().map(DocUid::get)` with `DocUid::try_get_id()`.
+Fields that stored the generated wrapper type must use its numeric type or
+`yaguid::Uuid`. Generator declarations and `set_start()` calls stay the same.
+Values from generators with the same return type can be used interchangeably.
 
 ## Behavior
 
@@ -115,8 +123,8 @@ find_user(MeshId::get_id());
   the same number.
 - All threads using the same declared type share its counter. Allocation is
   atomic; execution order across threads may vary, but IDs will not repeat.
-- `get_id()` and `try_get_id()` allocate from the same counter. Calling `.get()`
-  only reads the stored value.
+- `get_id()` and `try_get_id()` allocate from the same counter and return
+  ordinary numeric values directly.
 - `set_start()` succeeds once, before the first call to either allocation
   method. Concurrent initialization is serialized; the winning initializer
   selects one sequence for all threads. Zero is reserved for exhaustion.
@@ -145,8 +153,8 @@ mod ids {
 let user = ids::UserId::get_id();
 let entity = ids::EntityId::get_id();
 
-assert_eq!(user.get(), 1);
-assert_eq!(entity.get(), 1);
+assert_eq!(user, 1);
+assert_eq!(entity, 1);
 ```
 
 | Modifier | Where the type is accessible |
@@ -178,9 +186,9 @@ uid!(
     MeshId: u32,
 );
 
-assert_eq!(UserId::get_id().get(), 1000);
-assert_eq!(EntityId::get_id().get(), 1_u64 << 40);
-assert_eq!(MeshId::get_id().get(), 1);
+assert_eq!(UserId::get_id(), 1000);
+assert_eq!(EntityId::get_id(), 1_u64 << 40);
+assert_eq!(MeshId::get_id(), 1);
 ```
 
 An omitted start defaults to `1`. Zero, out-of-range values, and expressions
@@ -201,8 +209,8 @@ let last_saved_id = 5000_u32;
 let next_id = last_saved_id.checked_add(1).expect("ID space exhausted");
 
 UserId::set_start(next_id).unwrap();
-assert_eq!(UserId::get_id().get(), 5001);
-assert_eq!(UserId::get_id().get(), 5002);
+assert_eq!(UserId::get_id(), 5001);
+assert_eq!(UserId::get_id(), 5002);
 assert_eq!(UserId::set_start(1), Err(SetStartError::AlreadyInitialized));
 ```
 
@@ -233,7 +241,7 @@ use yaguid::uid;
 uid!(UserId: u32);
 
 match UserId::try_get_id() {
-    Some(id) => println!("{}", id.get()),
+    Some(id) => println!("{}", id),
     None => println!("No IDs remaining"),
 }
 ```
@@ -253,23 +261,20 @@ uid!(
     UserId: u32,
 );
 
-let session = SessionId::get_id();
-let raw = session.get();
+let session: yaguid::Uuid = SessionId::get_id();
 
-// raw is a yaguid::Uuid, re-exported from the uuid crate.
-assert_eq!(raw.get_version_num(), 4);
+assert_eq!(session.get_version_num(), 4);
 println!("Session: {session}");
 
-assert_eq!(UserId::get_id().get(), 1);
+assert_eq!(UserId::get_id(), 1);
 ```
 
-`SessionId` remains a distinct type implementing `Copy`. It stores a UUID value
-rather than a string. `.get()` returns the stored UUID without generating
-another one. No direct dependency on `uuid` is needed: the underlying type is
-available as `yaguid::Uuid`.
+`SessionId::get_id()` returns `yaguid::Uuid` directly. It is a UUID value
+rather than a string, and implements `Copy` and `Display`. No direct dependency
+on `uuid` is needed: the library re-exports its type as `yaguid::Uuid`.
 
-UUID types have no counter or exhaustion state, so they provide `get_id()` and
-`get()` without `try_get_id()`.
+UUID generators have no counter or exhaustion state, so they provide only
+`get_id()`, without `try_get_id()` or `set_start()`.
 
 ## Validation
 
@@ -284,11 +289,11 @@ python scripts/check_docs.py
 ```
 
 CI is configured for Windows/Linux and Rust 1.95. Tests cover numeric sequences, independent counters,
-visibility, copying IDs, permanent exhaustion, concurrent allocation, and UUID
+visibility, direct return types, permanent exhaustion, concurrent allocation, and UUID
 v4 generation. Initialization tests cover constant and runtime starts, zero
 rejection, maximum starts, and competing initializers and allocators.
-Rustdoc examples also check that distinct ID types cannot be
-mixed and private types remain inaccessible outside their permitted scope.
+Rustdoc examples also check direct use in consumer fields and functions,
+and that private generators remain inaccessible outside their permitted scope.
 
 See the [release guide](https://github.com/YagirProtect/Rust-Yaguid-Lib/blob/master/docs/release.md)
 for archive checks, minimum-version validation, and publication steps.
@@ -297,4 +302,4 @@ for archive checks, minimum-version validation, and publication steps.
 
 [MIT License](https://github.com/YagirProtect/Rust-Yaguid-Lib/blob/master/LICENSE).
 See the [changelog](https://github.com/YagirProtect/Rust-Yaguid-Lib/blob/master/CHANGELOG.md)
-for release notes. Version 0.1.0 is prepared as an initial release candidate.
+for release notes. Version 0.2.0 is prepared as the next release candidate.

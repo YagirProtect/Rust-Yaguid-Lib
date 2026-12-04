@@ -1,10 +1,10 @@
 [package]
 name = "yaguid"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-description = "Typed ID generators with independent atomic counters, configurable starts, and optional UUID v4 support."
+description = "Named ID generators returning numbers or UUIDs directly, with independent atomic counters, configurable starts, and optional UUID v4 support."
 readme = "README.md"
 repository = "https://github.com/YagirProtect/Rust-Yaguid-Lib"
 documentation = "https://docs.rs/yaguid"

@@ -1,21 +1,25 @@
-//! Numeric ID generation, formatting, visibility, and threading scenarios.
+//! Numeric ID generation, direct return types, visibility, and threading scenarios.
 
 use yaguid::uid;
 
 #[test]
-fn display_formats_stored_numbers_without_allocating_ids() {
+fn returns_numbers_directly_to_consumer_fields() {
     uid!(UserId: u32 = 42, EntityId: u64 = u64::MAX);
 
-    let user = UserId::get_id();
-    let entity = EntityId::get_id();
+    struct Document {
+        user_id: u32,
+        entity_id: u64,
+    }
 
-    assert_eq!(user.to_string(), "42");
-    assert_eq!(format!("User: {user}"), "User: 42");
-    assert_eq!(format!("{user:06}"), "000042");
-    assert_eq!(format!("{user:>5}"), "   42");
-    assert_eq!(entity.to_string(), "18446744073709551615");
-    assert_eq!(user.get(), 42);
-    assert_eq!(UserId::get_id().get(), 43);
+    let document = Document {
+        user_id: UserId::get_id(),
+        entity_id: EntityId::get_id(),
+    };
+    let next: Option<u32> = UserId::try_get_id();
+
+    assert_eq!(document.user_id, 42);
+    assert_eq!(document.entity_id, u64::MAX);
+    assert_eq!(next, Some(43));
     assert_eq!(EntityId::try_get_id(), None);
 }
 
@@ -31,17 +35,17 @@ mod visibility {
 
     pub fn internal_ids() -> (u32, u32, u64) {
         (
-            PrivateId::get_id().get(),
-            nested::ParentId::get_id().get(),
-            nested::ScopedId::get_id().get(),
+            PrivateId::get_id(),
+            nested::ParentId::get_id(),
+            nested::ScopedId::get_id(),
         )
     }
 }
 
 #[test]
 fn visibility_controls_access_across_modules() {
-    assert_eq!(visibility::PublicId::get_id().get(), 1);
-    assert_eq!(visibility::CrateId::get_id().get(), 1);
+    assert_eq!(visibility::PublicId::get_id(), 1);
+    assert_eq!(visibility::CrateId::get_id(), 1);
     assert_eq!(visibility::internal_ids(), (1, 1, 1));
 }
 
@@ -50,8 +54,8 @@ fn ids_start_at_one_and_increase() {
     uid!(UserId: u32, EntityId: u64);
 
     for expected in 1..=100 {
-        let user: u32 = UserId::get_id().get();
-        let entity: u64 = EntityId::get_id().get();
+        let user: u32 = UserId::get_id();
+        let entity: u64 = EntityId::get_id();
 
         assert_eq!(user, expected);
         assert_eq!(entity, u64::from(expected));
@@ -62,26 +66,13 @@ fn ids_start_at_one_and_increase() {
 fn categories_have_independent_counters() {
     uid!(UserId: u32, MeshId: u32, EntityId: u64,);
 
-    assert_eq!(UserId::get_id().get(), 1);
-    assert_eq!(UserId::get_id().get(), 2);
-    assert_eq!(MeshId::get_id().get(), 1);
-    assert_eq!(EntityId::get_id().get(), 1);
-    assert_eq!(MeshId::get_id().get(), 2);
-    assert_eq!(UserId::get_id().get(), 3);
-    assert_eq!(EntityId::get_id().get(), 2);
-}
-
-#[test]
-fn copying_an_id_preserves_its_value() {
-    uid!(UserId: u32);
-
-    let original = UserId::get_id();
-    let copied = original;
-
-    assert_eq!(original, copied);
-    assert_eq!(original.get(), 1);
-    assert_eq!(original.get(), 1);
-    assert_eq!(UserId::get_id().get(), 2);
+    assert_eq!(UserId::get_id(), 1);
+    assert_eq!(UserId::get_id(), 2);
+    assert_eq!(MeshId::get_id(), 1);
+    assert_eq!(EntityId::get_id(), 1);
+    assert_eq!(MeshId::get_id(), 2);
+    assert_eq!(UserId::get_id(), 3);
+    assert_eq!(EntityId::get_id(), 2);
 }
 
 #[test]
@@ -89,20 +80,20 @@ fn separate_macro_calls_can_share_a_scope() {
     uid!(UserId: u32);
     uid!(MeshId: u64);
 
-    assert_eq!(UserId::get_id().get(), 1);
-    assert_eq!(MeshId::get_id().get(), 1);
+    assert_eq!(UserId::get_id(), 1);
+    assert_eq!(MeshId::get_id(), 1);
 }
 
 #[test]
 fn both_methods_share_the_same_counter() {
     uid!(UserId: u32, EntityId: u64);
 
-    assert_eq!(UserId::get_id().get(), 1);
-    assert_eq!(UserId::try_get_id().unwrap().get(), 2);
-    assert_eq!(UserId::get_id().get(), 3);
-    assert_eq!(EntityId::try_get_id().unwrap().get(), 1);
-    assert_eq!(EntityId::get_id().get(), 2);
-    assert_eq!(EntityId::try_get_id().unwrap().get(), 3);
+    assert_eq!(UserId::get_id(), 1);
+    assert_eq!(UserId::try_get_id().unwrap(), 2);
+    assert_eq!(UserId::get_id(), 3);
+    assert_eq!(EntityId::try_get_id().unwrap(), 1);
+    assert_eq!(EntityId::get_id(), 2);
+    assert_eq!(EntityId::try_get_id().unwrap(), 3);
 }
 
 #[test]
@@ -118,11 +109,11 @@ fn concurrent_requests_produce_unique_ids() {
                     (0..512)
                         .map(|index| {
                             if index % 2 == 0 {
-                                (UserId::get_id().get(), EntityId::get_id().get())
+                                (UserId::get_id(), EntityId::get_id())
                             } else {
                                 (
-                                    UserId::try_get_id().unwrap().get(),
-                                    EntityId::try_get_id().unwrap().get(),
+                                    UserId::try_get_id().unwrap(),
+                                    EntityId::try_get_id().unwrap(),
                                 )
                             }
                         })
@@ -141,52 +132,4 @@ fn concurrent_requests_produce_unique_ids() {
     entities.sort_unstable();
     assert_eq!(users, (1..=4096).collect::<Vec<u32>>());
     assert_eq!(entities, (1..=4096).collect::<Vec<u64>>());
-}
-
-#[test]
-fn typed_ids_can_be_shared_and_returned_across_threads() {
-    uid!(UserId: u32, EntityId: u64);
-
-    let original_user = UserId::get_id();
-    let original_entity = EntityId::get_id();
-    let barrier = std::sync::Barrier::new(8);
-
-    let (mut users, mut entities) = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..8)
-            .map(|_| {
-                // Shared references require Sync; returning typed IDs requires Send.
-                let user = &original_user;
-                let entity = &original_entity;
-                let barrier = &barrier;
-
-                scope.spawn(move || {
-                    barrier.wait();
-                    assert_eq!(user.get(), 1);
-                    assert_eq!(entity.get(), 1);
-
-                    (UserId::get_id(), EntityId::try_get_id().unwrap())
-                })
-            })
-            .collect();
-
-        handles
-            .into_iter()
-            .map(|handle| handle.join().unwrap())
-            .unzip::<_, _, Vec<_>, Vec<_>>()
-    });
-
-    users.sort_unstable();
-    entities.sort_unstable();
-    assert_eq!(
-        users.into_iter().map(UserId::get).collect::<Vec<_>>(),
-        (2..=9).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        entities.into_iter().map(EntityId::get).collect::<Vec<_>>(),
-        (2..=9).collect::<Vec<_>>()
-    );
-    assert_eq!(original_user.get(), 1);
-    assert_eq!(original_entity.get(), 1);
-    assert_eq!(UserId::get_id().get(), 10);
-    assert_eq!(EntityId::get_id().get(), 10);
 }
