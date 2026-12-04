@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from urllib.parse import unquote, urlsplit
 
@@ -64,19 +65,8 @@ def check_metadata(readme: str) -> list[str]:
 
 def check_examples(readme: str, with_uuid: bool) -> None:
     label = "uuid" if with_uuid else "numeric"
-    output = ROOT / "target" / "readme-checks"
-    output.mkdir(parents=True, exist_ok=True)
-    command = ["cargo", "build", "--locked", "--no-default-features", "--message-format=json",
-               "--target-dir", str(output / "build")]
-    if with_uuid:
-        command.extend(["--features", "uuid"])
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=True)
-    artifacts = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
-    artifact = next(
-        item for item in artifacts
-        if item.get("reason") == "compiler-artifact" and item["target"]["name"] == "yaguid"
-    )
-    library = next(Path(name) for name in artifact["filenames"] if name.endswith(".rlib"))
+    output = ROOT / "target" / "readme-checks" / label
+    (output / "src").mkdir(parents=True, exist_ok=True)
     source = readme
     if not with_uuid:
         # UUID examples are checked separately with the feature enabled.
@@ -86,12 +76,27 @@ def check_examples(readme: str, with_uuid: bool) -> None:
             source,
             flags=re.DOTALL,
         )
-    page = output / f"{label}.md"
-    page.write_text(source, encoding="utf-8")
+    (output / "README.md").write_text(source, encoding="utf-8")
+    (output / "src" / "lib.rs").write_text(
+        '#![doc = include_str!("../README.md")]\n', encoding="utf-8"
+    )
+    # Let Cargo supply rustdoc's dependency paths and compiler settings. A bare
+    # rustdoc invocation with --extern can fail to load transitive UUID deps.
+    features = '["uuid"]' if with_uuid else '[]'
+    manifest = output / "Cargo.toml"
+    manifest.write_text(
+        '[package]\nname = "yaguid-readme-check"\nversion = "0.0.0"\n'
+        'edition = "2024"\npublish = false\n\n[workspace]\n\n[dependencies]\n'
+        f'yaguid = {{ path = {json.dumps(str(ROOT))}, default-features = false, features = {features} }}\n',
+        encoding="utf-8",
+    )
+    # Seed the scratch crate with the repository's resolved dependency versions.
+    # Cargo only needs to add the scratch package to this disposable lockfile.
+    shutil.copyfile(ROOT / "Cargo.lock", output / "Cargo.lock")
     print(f"Checking README examples ({label}).", flush=True)
     subprocess.run(
-        ["rustdoc", "--test", str(page), "--edition=2024", "--extern", f"yaguid={library}",
-         "-L", f"dependency={library.parent}", "-L", f"dependency={library.parent / 'deps'}"],
+        ["cargo", "test", "--doc", "--manifest-path", str(manifest),
+         "--target-dir", str(ROOT / "target" / "readme-checks" / "cargo-build")],
         cwd=ROOT,
         check=True,
     )
